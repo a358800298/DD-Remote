@@ -31,6 +31,12 @@ object EngineLaunch {
         return buildString {
             append("export CLASSPATH=${quote(ownApk)}; ")
             append("umask 077; mkdir -p $DIRECTORY && chmod 700 $DIRECTORY || exit 1; ")
+            // A reinstall changes the app uid and the APK path, so an engine left from the previous install can
+            // never hand its binder to this app, yet it still holds the lease and every engine started after it
+            // exits at once ("supervisor: engine exited rc=0"). This runs only when the app has no engine, so
+            // clearing the stragglers here cannot interrupt a working one.
+            append("for p in \$(/system/bin/pidof $PROCESS_NAME); do kill -9 \$p 2>/dev/null; done; sleep 1; ")
+            append("rm -f $DIRECTORY/engine.lock; ")
             append("export TMPDIR=$DIRECTORY/tmp HOME=$DIRECTORY; mkdir -p \"\$TMPDIR\"; ")
             append(": > $DIRECTORY/reoffer; ")
             append("[ \"\$(wc -c <$log 2>/dev/null || echo 0)\" -gt $LOG_ROTATE_BYTES ] && mv -f $log $log.1; ")

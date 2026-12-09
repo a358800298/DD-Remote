@@ -102,7 +102,13 @@ class EngineBridge(private val context: Context) {
                     if (!isEngineUid(extras.getInt("uid", -1)) || extras.getInt("protocol", -1) != PROTOCOL_VERSION ||
                         extras.getString("source") != context.applicationInfo.sourceDir ||
                         extras.getLong("updated", -1) != info.lastUpdateTime
-                    ) return@execute
+                    ) {
+                        // An engine from a previous install says so here: its uid and APK differ from this one.
+                        Log.w("DDRemote", "Engine offer ignored: uid=${extras.getInt("uid", -1)} " +
+                            "protocol=${extras.getInt("protocol", -1)} source=${extras.getString("source")} " +
+                            "updated=${extras.getLong("updated", -1)} expected=${context.applicationInfo.sourceDir}")
+                        return@execute
+                    }
                     val binder = extras.getBinder("binder")?.takeIf { it.isBinderAlive } ?: return@execute
                     if (service.get()?.asBinder() == binder) return@execute
                     val remote = IRemoteEngine.Stub.asInterface(binder)
