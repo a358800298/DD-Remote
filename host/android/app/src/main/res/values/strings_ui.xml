@@ -243,6 +243,15 @@
 
     <!-- Access password -->
     <string name="ui_password_title">Access password</string>
+    <!-- LAN without password (this fork's addition) -->
+    <string name="ui_lan_open_title">LAN without password</string>
+    <string name="ui_lan_open_on">On</string>
+    <string name="ui_lan_open_off">Off</string>
+    <string name="ui_lan_open_warning">Paired controllers on the same Wi-Fi will open this device without the access password. Any controller that pairs once keeps that access for good. Use this only on a network you trust.</string>
+    <string name="ui_lan_open_off_hint">Turn LAN without password off? Controllers on the same Wi-Fi will need the access password again.</string>
+    <string name="ui_lan_open_skip">Continue without a password</string>
+    <string name="ui_lan_open_skip_desc">Paired controllers on the same Wi-Fi can open this device without the access password. Cross-network access still needs one.</string>
+    <string name="ui_lan_open_on_toast">LAN without password is on</string>
     <string name="ui_password_on">Required</string>
     <string name="ui_password_pending">Setup required</string>
     <string name="ui_password_change">Change password</string>

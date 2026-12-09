@@ -53,6 +53,9 @@ class MainActivity : ComponentActivity() {
         window.isNavigationBarContrastEnforced = false
         // An install set up before the guided setup existed has nothing left to set up.
         if (!app.setupDone && controller.isPaired && app.trust.listDevices().isNotEmpty()) app.setupDone = true
+        // 免密 fork: this phone never has an access password, so the local network path is opened before anything
+        // else runs. Setting a password in Settings still works and takes over again.
+        if (Fork.NO_PASSWORD && !app.lock.isSet.value) app.lock.setOpen(true)
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 while (true) { app.sessions.poll(); delay(POLL_MS) }
@@ -66,6 +69,9 @@ class MainActivity : ComponentActivity() {
                 // 0 is the welcome page, followed by the setup steps.
                 var setupPage by rememberSaveable { mutableIntStateOf(0) }
                 val passwordSet by app.lock.isSet.collectAsStateWithLifecycle()
+                // 免密 fork: with no access password the wizard has no password step, so "connection" leads straight
+                // to the notification step.
+                val afterConnection = if (Fork.NO_PASSWORD) 4 else 3
                 var stack by rememberSaveable { mutableStateOf(listOf<String>()) }
                 val push = { route: String -> stack = stack + route }
                 val pop = {
@@ -155,9 +161,9 @@ class MainActivity : ComponentActivity() {
                     !setupDone -> when (setupPage) {
                         0 -> WelcomeScreen(onStart = { setupPage = 1 })
                         1 -> accessPage({ setupPage = 0 }, true)
-                        2 -> ConnectionSetupScreen(app, onBack = { setupPage = 1 }, onNext = { setupPage = 3 })
+                        2 -> ConnectionSetupScreen(app, onBack = { setupPage = 1 }, onNext = { setupPage = afterConnection })
                         3 -> PasswordScreen(app, setup = true, onBack = { setupPage = 2 }, onNext = { setupPage = 4 })
-                        4 -> NotificationSetupScreen(onBack = { setupPage = 3 }, onNext = { setupPage = 5 })
+                        4 -> NotificationSetupScreen(onBack = { setupPage = afterConnection }, onNext = { setupPage = 5 })
                         else -> ReadyScreen(onBack = { setupPage = 4 }, onOpenApps = { push("apps") },
                             onDone = {
                                 if (passwordSet) {
@@ -167,7 +173,7 @@ class MainActivity : ComponentActivity() {
                                         app.sessions.setEnabled(true)
                                         push("add")
                                     }
-                                } else setupPage = 3
+                                } else setupPage = afterConnection
                             })
                     }
                     else -> HomeScreen(app, onOpenSettings = { push("settings") }, onOpenDevices = { push("devices") },

@@ -52,18 +52,37 @@ class AccessLock(
     private val grants = java.util.concurrent.ConcurrentHashMap<String, Grant>()
     private val unlockLock = Any()
     private val listeners = CopyOnWriteArraySet<() -> Unit>()
-    private val _isSet = MutableStateFlow(state.has(MAC))
+    private val _isSet = MutableStateFlow(state.has(MAC) || state.optBoolean(OPEN))
 
-    /** Whether a password is set, for pages on the phone. */
+    /**
+     * Whether remote may run at all: a password is set, or the owner turned on LAN 免密. A session needs this to start,
+     * so 免密 alone is enough to bring the phone's server up.
+     */
     val isSet: StateFlow<Boolean> = _isSet.asStateFlow()
+
+    /**
+     * 免密: a controller that already proved it is paired may reach the virtual screen over the local network without
+     * the access password. Every other route, and every unpaired controller, still needs the password.
+     */
+    private val _open = MutableStateFlow(state.optBoolean(OPEN))
+    val open: StateFlow<Boolean> = _open.asStateFlow()
+
+    /** Turns LAN 免密 on or off. Every live grant ends, so turning it on never extends an existing session. */
+    fun setOpen(enabled: Boolean) {
+        synchronized(this) {
+            save(JSONObject(state.toString()).apply { if (enabled) put(OPEN, true) else remove(OPEN) })
+            grants.clear()
+        }
+        listeners.forEach { it() }
+    }
 
     fun addChangeListener(listener: () -> Unit) { listeners.add(listener) }
     fun removeChangeListener(listener: () -> Unit) { listeners.remove(listener) }
 
-    /** Sets or changes the password. Every grant ends and every count of wrong tries starts over. */
+    /** Sets or changes the password. Every grant ends and every count of wrong tries starts over. 免密 stays as it is. */
     fun set(password: String) {
         require(problem(password) == null) { "password is too short or too easy to guess" }
-        val next = verifier(password, JSONObject())
+        val next = verifier(password, JSONObject(state.toString()).apply { remove(FAILS) })
         synchronized(this) {
             save(next)
             grants.clear()
@@ -125,15 +144,17 @@ class AccessLock(
     }
 
     /** Checks whether [grant] is active for [deviceId] and refreshes its idle timer. */
-    fun allows(deviceId: String, grant: String?): Boolean = check(deviceId, grant, refresh = true)
+    fun allows(deviceId: String, grant: String?, lan: Boolean = false): Boolean = check(deviceId, grant, true, lan)
 
     /** Checks whether [grant] is still active for [deviceId] WITHOUT refreshing the idle timer (for background polls/pings). */
-    fun isActive(deviceId: String, grant: String?): Boolean = check(deviceId, grant, refresh = false)
+    fun isActive(deviceId: String, grant: String?, lan: Boolean = false): Boolean = check(deviceId, grant, false, lan)
 
     /** Keeps an active, non-expired grant fresh on real user activity; never revives an expired grant. */
-    fun touch(deviceId: String, grant: String?): Boolean = check(deviceId, grant, refresh = true)
+    fun touch(deviceId: String, grant: String?, lan: Boolean = false): Boolean = check(deviceId, grant, true, lan)
 
-    private fun check(deviceId: String, grant: String?, refresh: Boolean): Boolean {
+    private fun check(deviceId: String, grant: String?, refresh: Boolean, lan: Boolean): Boolean {
+        // 免密 skips the password for a paired controller that reached us on the local network.
+        if (_open.value && lan) return true
         if (!_isSet.value) return false
         if (grant.isNullOrEmpty() || grant.length > 64) return false
         val key = hash(grant)
@@ -210,7 +231,8 @@ class AccessLock(
     private fun save(next: JSONObject) {
         write(next.toString())
         state = next
-        _isSet.value = next.has(MAC)
+        _isSet.value = next.has(MAC) || next.optBoolean(OPEN)
+        _open.value = next.optBoolean(OPEN)
     }
 
     /** Why a new password can't be used. */
@@ -230,6 +252,7 @@ class AccessLock(
         private const val MAC = "mac"
         private const val NUMERIC = "numeric"
         private const val FAILS = "fails"
+        private const val OPEN = "open"
 
         /** What is wrong with [password] as a new access password, or null when it can be used. */
         fun problem(password: String): Problem? {

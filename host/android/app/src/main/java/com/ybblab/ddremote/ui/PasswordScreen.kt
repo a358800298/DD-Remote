@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ybblab.ddremote.AccessLock
 import com.ybblab.ddremote.ConnectionLog
+import com.ybblab.ddremote.Fork
 import com.ybblab.ddremote.R
 import com.ybblab.ddremote.RemoteApp
 import com.ybblab.ddremote.ui.icons.RemoteIcons
@@ -63,7 +64,7 @@ fun PasswordScreen(app: RemoteApp, onBack: () -> Unit, setup: Boolean = false, o
     var needsScreenLock by remember { mutableStateOf(false) }
     val checkTitle = stringResource(R.string.ui_owner_check)
     val editPassword: () -> Unit = {
-        if (context.getSystemService(KeyguardManager::class.java)?.isDeviceSecure == true) {
+        if (Fork.NO_OWNER_CHECK || context.getSystemService(KeyguardManager::class.java)?.isDeviceSecure == true) {
             confirmOwner(context, checkTitle) { entering = true }
         } else needsScreenLock = true
     }
@@ -80,6 +81,25 @@ fun PasswordScreen(app: RemoteApp, onBack: () -> Unit, setup: Boolean = false, o
         )
     }
 
+    // 免密: during setup the owner may skip the password entirely. Paired controllers then reach this phone over the
+    // local network without one, and nothing else does.
+    val useLanOpen: () -> Unit = {
+        if (!saving) {
+            saving = true
+            saveFailed = false
+            scope.launch {
+                try {
+                    withContext(Dispatchers.Default) { app.lock.setOpen(true) }
+                    Toast.makeText(context, R.string.ui_lan_open_on_toast, Toast.LENGTH_SHORT).show()
+                    app.sessions.retry()
+                    onNext()
+                } finally {
+                    saving = false
+                }
+            }
+        }
+    }
+
     if (entering || (setup && !set)) {
         val leaveEntry = { entering = false; saveFailed = false }
         val goBack = if (setup) onBack else leaveEntry
@@ -90,9 +110,12 @@ fun PasswordScreen(app: RemoteApp, onBack: () -> Unit, setup: Boolean = false, o
             busy = saving,
             saveFailed = saveFailed,
             onBack = { if (!saving) goBack() },
+            onSkip = if (setup && !set) useLanOpen else null,
         ) { password ->
             if (saving) return@PasswordEntry
-            if (setup && context.getSystemService(KeyguardManager::class.java)?.isDeviceSecure != true) {
+            if (setup && !Fork.NO_OWNER_CHECK &&
+                context.getSystemService(KeyguardManager::class.java)?.isDeviceSecure != true
+            ) {
                 needsScreenLock = true
                 return@PasswordEntry
             }
@@ -183,6 +206,7 @@ private fun PasswordEntry(
     busy: Boolean,
     saveFailed: Boolean,
     onBack: () -> Unit,
+    onSkip: (() -> Unit)? = null,
     onDone: (String) -> Unit,
 ) {
     var first by remember { mutableStateOf("") }
@@ -294,6 +318,15 @@ private fun PasswordEntry(
                 Spacer(Modifier.height(12.dp))
                 SetupOption(stringResource(R.string.ui_setup_password_guard),
                     stringResource(R.string.ui_setup_password_protection), RemoteIcons.Shield)
+                if (onSkip != null) {
+                    Spacer(Modifier.height(10.dp))
+                    SetupOption(
+                        stringResource(R.string.ui_lan_open_skip),
+                        stringResource(R.string.ui_lan_open_skip_desc),
+                        RemoteIcons.Network,
+                        onSkip,
+                    )
+                }
             }
         }
     }
@@ -306,6 +339,11 @@ internal fun confirmOwner(
     onCancelled: () -> Unit = {},
     onConfirmed: () -> Unit,
 ) {
+    // 免密 fork: this phone has no screen lock and the owner does not want one, so the check is a no-op.
+    if (Fork.NO_OWNER_CHECK) {
+        onConfirmed()
+        return
+    }
     val keyguard = context.getSystemService(KeyguardManager::class.java)
     if (keyguard?.isDeviceSecure != true) {
         onCancelled()

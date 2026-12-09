@@ -45,6 +45,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.ybblab.ddremote.Fork
 import com.ybblab.ddremote.NotificationGate
 import com.ybblab.ddremote.R
 import com.ybblab.ddremote.RemoteApp
@@ -533,7 +534,7 @@ fun AddDeviceScreen(app: RemoteApp, onBack: () -> Unit) {
     var invitation by remember { mutableStateOf<Sessions.Invitation?>(null) }
     var knownDevices by remember { mutableStateOf(emptySet<String>()) }
     fun promptOwner(onConfirmed: () -> Unit) {
-        if (context.getSystemService(KeyguardManager::class.java)?.isDeviceSecure != true) {
+        if (!Fork.NO_OWNER_CHECK && context.getSystemService(KeyguardManager::class.java)?.isDeviceSecure != true) {
             app.trust.cancelPairingCode()
             verified = false
             invitation = null

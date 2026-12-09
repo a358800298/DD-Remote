@@ -263,7 +263,7 @@ class Sessions(private val app: RemoteApp) {
         val pin = withContext(Dispatchers.IO) {
             runCatching { TlsIdentity.publicKeySha256(app) }.getOrDefault("")
         }
-        if (app.getSystemService(KeyguardManager::class.java)?.isDeviceSecure != true) {
+        if (!Fork.NO_OWNER_CHECK && app.getSystemService(KeyguardManager::class.java)?.isDeviceSecure != true) {
             app.trust.cancelPairingCode()
             return null
         }

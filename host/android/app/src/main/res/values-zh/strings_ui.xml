@@ -241,6 +241,15 @@
 
     <!-- 访问密码 -->
     <string name="ui_password_title">访问密码</string>
+    <!-- 局域网免密（本分支新增） -->
+    <string name="ui_lan_open_title">局域网免密</string>
+    <string name="ui_lan_open_on">开</string>
+    <string name="ui_lan_open_off">关</string>
+    <string name="ui_lan_open_warning">开启后，已配对的设备在同一 Wi-Fi 下无需访问密码即可连接这台手机；任何设备配对过一次就长期保有这个权限。请只在可信网络里开启。</string>
+    <string name="ui_lan_open_off_hint">关闭局域网免密？同一 Wi-Fi 下的设备将重新需要输入访问密码。</string>
+    <string name="ui_lan_open_skip">不用密码，直接继续</string>
+    <string name="ui_lan_open_skip_desc">已配对的设备在同一 Wi-Fi 下无需访问密码即可连接；跨网连接仍然需要密码。</string>
+    <string name="ui_lan_open_on_toast">已开启局域网免密</string>
     <string name="ui_password_on">必需</string>
     <string name="ui_password_pending">待设置</string>
     <string name="ui_password_change">更改密码</string>

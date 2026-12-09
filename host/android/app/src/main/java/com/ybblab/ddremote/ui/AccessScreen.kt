@@ -102,6 +102,7 @@ fun AccessContent(
 ) {
     val context = LocalContext.current
     val state by controller.state.collectAsStateWithLifecycle()
+    val rootDetail by controller.access.root.detail.collectAsStateWithLifecycle()
     val method = state.method
     val checkingRoot = method == AccessMethod.ROOT && state.root == RootShell.State.CHECKING
     val networkCheck by controller.networkCheck.collectAsStateWithLifecycle()
@@ -325,7 +326,11 @@ fun AccessContent(
                             onToggle = { opened = if (expanded == i) -1 else i },
                         ) {
                             if (i == steps.lastIndex && !ready) PairingProgress(state.pairingState, inFlow, onCancel = controller::cancelPairing)
-                            if (method == AccessMethod.ROOT) rootError(state.root)?.let { Warning(stringResource(it)) }
+                            if (method == AccessMethod.ROOT) {
+                                rootError(state.root)?.let { Warning(stringResource(it)) }
+                                // What the root shell itself said, so a failed switch to the shell identity is readable.
+                                if (!ready && rootDetail.isNotBlank()) Warning(rootDetail)
+                            }
                             if (!ready && method == AccessMethod.SHIZUKU && i == current &&
                                 (state.problem == AccessController.Problem.SHIZUKU ||
                                     (i == 0 && shizuku.running && (!shizuku.supportedVersion || !shizuku.usableIdentity)) ||

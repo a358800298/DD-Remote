@@ -585,7 +585,9 @@ class RemoteHttpServer(
         qualityThread = Thread({
             while (running) {
                 try { Thread.sleep(2_000L) } catch (_: InterruptedException) { break }
-                val expiredLock = wsSessions.filter { !it.closed && !lock.isActive(it.deviceId, it.unlockGrant) }
+                val expiredLock = wsSessions.filter {
+                    !it.closed && !lock.isActive(it.deviceId, it.unlockGrant, lan = it.lanEntry != null)
+                }
                 if (expiredLock.isNotEmpty()) {
                     expiredLock.forEach { it.closeWithCode(CLOSE_LOCKED, "locked") }
                     syncStreamConfig(null)
@@ -800,7 +802,7 @@ class RemoteHttpServer(
                 val output = BufferedOutputStream(client.outputStream)
                 while (running) {
                     val request = try {
-                        readRequest(input)
+                        readRequest(input, lanEntry != null)
                     } catch (_: EOFException) {
                         break
                     }
@@ -879,7 +881,7 @@ class RemoteHttpServer(
             return
         }
         val grant = auth.optString("unlock")
-        if (!lock.isActive(device.id, grant)) {
+        if (!lock.isActive(device.id, grant, lan = lanEntry != null)) {
             WsConnection(socket, output).closeWithCode(CLOSE_LOCKED, "locked")
             return
         }
@@ -961,7 +963,7 @@ class RemoteHttpServer(
                             session.closeWithCode(4001, "revoked")
                             break
                         }
-                        if (!lock.isActive(device.id, session.unlockGrant)) {
+                        if (!lock.isActive(device.id, session.unlockGrant, lan = session.lanEntry != null)) {
                             session.closeWithCode(CLOSE_LOCKED, "locked")
                             break
                         }
@@ -997,7 +999,7 @@ class RemoteHttpServer(
             connection.closeWithCode(4002, "session_unavailable")
             return
         }
-        if (!lock.isActive(session.deviceId, session.unlockGrant)) {
+        if (!lock.isActive(session.deviceId, session.unlockGrant, lan = session.lanEntry != null)) {
             connection.closeWithCode(CLOSE_LOCKED, "locked")
             return
         }
@@ -1434,7 +1436,7 @@ class RemoteHttpServer(
         foreground = null
     }
 
-    private fun readRequest(input: BufferedInputStream): Request {
+    private fun readRequest(input: BufferedInputStream, lan: Boolean = false): Request {
         var headerBytes = 0
         fun line(): String {
             val bytes = ArrayList<Byte>()
@@ -1480,7 +1482,7 @@ class RemoteHttpServer(
         } else {
             null
         }
-        require(length <= 16_384 || (wallpaperDevice != null && lock.isActive(wallpaperDevice.id, headers["x-dd-unlock"])))
+        require(length <= 16_384 || (wallpaperDevice != null && lock.isActive(wallpaperDevice.id, headers["x-dd-unlock"], lan = lan)))
         val body = ByteArray(length)
         var read = 0
         while (read < length) {
@@ -1625,6 +1627,11 @@ class RemoteHttpServer(
             }
         trust.touch(device.id)
         if (request.path == "/api/lock" && request.method == "GET") {
+            // 免密: a paired controller that reached us over the local network goes straight in, so the page never
+            // shows its lock screen and never has to send an unlock grant.
+            if (lock.open.value && lanEntry != null) {
+                return json(200, JSONObject().put("required", false).put("triesLeft", AccessLock.MAX_FAILURES))
+            }
             val status = lock.status(device.id)
             return json(200, JSONObject().put("required", true).put("numeric", status.numeric)
                 .put("triesLeft", status.triesLeft).put("retryAfterMs", status.retryAfterMs))
@@ -1632,11 +1639,12 @@ class RemoteHttpServer(
         if (request.path == "/api/unlock" && request.method == "POST") return unlock(device, bodyJson(request).optString("password"))
         val unlockGrant = request.headers["x-dd-unlock"]
         val backgroundPoll = request.method == "GET" && (request.path == "/api/status" || request.path == "/api/frame")
-        val lockOk = if (backgroundPoll) lock.isActive(device.id, unlockGrant) else lock.allows(device.id, unlockGrant)
+        val lockOk = if (backgroundPoll) lock.isActive(device.id, unlockGrant, lan = lanEntry != null)
+            else lock.allows(device.id, unlockGrant, lan = lanEntry != null)
         if (!lockOk) return json(403, JSONObject().put("error", "locked"))
         admission.release()
         val session = if (request.path in SESSION_REQUIRED || request.path.startsWith("/api/tasks/")) {
-            val grant = requireNotNull(unlockGrant)
+            val grant = unlockGrant ?: ""
             var started = false
             val accepted = synchronized(sessionLock) {
                 if (!running || (lanEntry != null && lan.get() !== lanEntry)) return sessionUnavailable()
@@ -1755,7 +1763,8 @@ class RemoteHttpServer(
 
     private fun sessionEnded(session: WsSession): Response = when {
         !trust.accepts(session.token) -> json(401, JSONObject().put("error", "not_authorized"))
-        !lock.isActive(session.deviceId, session.unlockGrant) -> json(403, JSONObject().put("error", "locked"))
+        !lock.isActive(session.deviceId, session.unlockGrant, lan = session.lanEntry != null) ->
+            json(403, JSONObject().put("error", "locked"))
         else -> sessionUnavailable()
     }
 
@@ -2025,11 +2034,12 @@ class RemoteHttpServer(
         @Volatile private var lastLockTouch = SystemClock.elapsedRealtime()
 
         fun touchLock(): Boolean {
-            if (unlockGrant.isEmpty()) return lock.isActive(deviceId, unlockGrant)
+            val lan = lanEntry != null
+            if (unlockGrant.isEmpty()) return lock.isActive(deviceId, unlockGrant, lan = lan)
             val now = SystemClock.elapsedRealtime()
-            if (now - lastLockTouch < LOCK_TOUCH_INTERVAL_MS) return lock.isActive(deviceId, unlockGrant)
+            if (now - lastLockTouch < LOCK_TOUCH_INTERVAL_MS) return lock.isActive(deviceId, unlockGrant, lan = lan)
             lastLockTouch = now
-            return lock.touch(deviceId, unlockGrant)
+            return lock.touch(deviceId, unlockGrant, lan = lan)
         }
         val id = UUID.randomUUID().toString()
         lateinit var startAudit: Future<*>
@@ -2041,7 +2051,7 @@ class RemoteHttpServer(
         @Volatile private var trafficStopped = false
         val acceptsTraffic get() = !closed && !trafficStopped
         fun canUseSession() = running && acceptsTraffic &&
-            (lanEntry == null || lan.get() === lanEntry) && lock.isActive(deviceId, unlockGrant)
+            (lanEntry == null || lan.get() === lanEntry) && lock.isActive(deviceId, unlockGrant, lan = lanEntry != null)
 
         fun stopTraffic() {
             trafficStopped = true

@@ -1,0 +1,45 @@
+name: Build host APK
+
+# Builds the Android host APK (the app that runs on the phone being controlled).
+# Every push to main produces a downloadable artifact, so a rebuild is one click.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  host:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platforms;android-35 build-tools;35.0.0 ndk;28.2.13676358 cmake;3.22.1'
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: host/android/tsnet/go.mod
+          cache-dependency-path: host/android/tsnet/go.sum
+
+      - name: Build the embedded Tailscale helper
+        env:
+          ANDROID_NDK_HOME: ${{ env.ANDROID_SDK_ROOT }}/ndk/28.2.13676358
+        run: sh scripts/build-tsnet.sh
+
+      - name: Assemble the host APK
+        run: sh host/android/gradlew -p host/android :app:assembleDebug --stacktrace
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dd-remote-host-debug
+          path: host/android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error

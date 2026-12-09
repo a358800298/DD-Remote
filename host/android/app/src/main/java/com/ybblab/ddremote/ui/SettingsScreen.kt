@@ -73,6 +73,8 @@ fun SettingsScreen(
         if (app.accountless.enabled) stringResource(R.string.ui_settings_tailcat_label) else null,
         if (app.tailnet.enabled) stringResource(R.string.ui_settings_tailscale_label) else null,
     )
+    val lanOpen by app.lock.open.collectAsStateWithLifecycle()
+    var confirmLanOpen by remember { mutableStateOf(false) }
     val connectionSummary = when {
         tailnet.status == TailnetState.Status.NEEDS_LOGIN -> stringResource(R.string.ui_tailnet_needs_login)
         methodsOn.isEmpty() -> stringResource(R.string.ui_setup_connection_off)
@@ -111,6 +113,14 @@ fun SettingsScreen(
                 SettingDivider()
                 SettingRow(RemoteIcons.Lock, stringResource(R.string.ui_password_title), value = passwordState(app), onClick = onOpenPassword)
                 SettingDivider()
+                SettingRow(
+                    RemoteIcons.Network,
+                    stringResource(R.string.ui_lan_open_title),
+                    value = if (lanOpen) stringResource(R.string.ui_lan_open_on) else stringResource(R.string.ui_lan_open_off),
+                    valueDot = if (lanOpen) Ink.live else null,
+                    onClick = { confirmLanOpen = true },
+                )
+                SettingDivider()
                 RemoteKeyboardSetting()
             }
             GroupTitle(stringResource(R.string.ui_settings_group_general), Modifier.padding(top = 20.dp))
@@ -126,6 +136,28 @@ fun SettingsScreen(
             }
             Spacer(Modifier.padding(bottom = 32.dp))
         }
+    }
+
+    // 免密 changes who can reach this phone without typing anything, so it always asks first.
+    if (confirmLanOpen) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { confirmLanOpen = false },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    app.lock.setOpen(!lanOpen)
+                    confirmLanOpen = false
+                }) { Text(stringResource(R.string.ui_done)) }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { confirmLanOpen = false }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            },
+            title = { Text(stringResource(R.string.ui_lan_open_title), style = MaterialTheme.typography.titleLarge) },
+            text = {
+                Text(stringResource(if (lanOpen) R.string.ui_lan_open_off_hint else R.string.ui_lan_open_warning))
+            },
+        )
     }
 }
 
@@ -178,8 +210,13 @@ fun LanguageScreen(onBack: () -> Unit) {
     }
 }
 
-internal fun versionName(app: RemoteApp): String =
-    runCatching { app.packageManager.getPackageInfo(app.packageName, 0).versionName }.getOrNull().orEmpty()
+internal fun versionName(app: RemoteApp): String {
+    val installed = runCatching {
+        app.packageManager.getPackageInfo(app.packageName, 0).versionName
+    }.getOrNull().orEmpty()
+    // 免密 fork: the suffix says which APK is on the phone, so an old install is obvious at a glance.
+    return if (com.ybblab.ddremote.Fork.NO_PASSWORD) "$installed fork4" else installed
+}
 
 /** Local access and the two ways to reach this Android device across networks. */
 @Composable
