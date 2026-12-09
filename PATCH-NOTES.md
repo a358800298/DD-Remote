@@ -16,9 +16,10 @@
 | `Sessions.kt` | 生成配对邀请时不再要求系统锁屏（`NO_OWNER_CHECK`） |
 | `ui/PasswordScreen.kt` | 机主验证改为直接通过；设置流程里加「不用密码，直接继续」 |
 | `ui/HomeScreen.kt` | 「添加设备」页的机主验证同样跳过 |
-| `ui/SettingsScreen.kt` | 「设置 → 控制」新增 **局域网免密** 开关（带二次确认）；版本号显示追加 `fork4` 以区分官方包 |
+| `ui/SettingsScreen.kt` | 「设置 → 控制」新增 **局域网免密** 开关（带二次确认）；版本号显示追加 `fork5` 以区分官方包 |
 | `ui/AccessScreen.kt` | Root 失败时显示 root shell 自己输出的原因 |
-| `access/RootShell.kt` | 三条执行路径（原生库 / 复制到 `/data/local/tmp` / `su 2000 -c`），全部失败后执行诊断并回显 |
+| `access/RootShell.kt` | 四条执行路径：原生库 → `/data/local/tmp` 副本 → `su 2000 -c` → **以 root 身份直接跑引擎**；全部失败后执行诊断并回显 |
+| `engine/EngineMain.java` `engine/ShellContext.java` `EngineBridge.kt` | 引擎原本硬校验 uid 2000，现同时接受 uid 0，让 root 能直接承载引擎（平台调用仍以 shell 身份归属） |
 | `.github/workflows/android-host.yml` | CI：NDK 28.2 + CMake 3.22 + Go，先编 tsnet 再出 `assembleDebug`，上传 artifact |
 | `MainActivity.kt` | 首次启动即开启免密；设置流程跳过密码页 |
 

@@ -215,7 +215,7 @@ internal fun versionName(app: RemoteApp): String {
         app.packageManager.getPackageInfo(app.packageName, 0).versionName
     }.getOrNull().orEmpty()
     // 免密 fork: the suffix says which APK is on the phone, so an old install is obvious at a glance.
-    return if (com.ybblab.ddremote.Fork.NO_PASSWORD) "$installed fork4" else installed
+    return if (com.ybblab.ddremote.Fork.NO_PASSWORD) "$installed fork5" else installed
 }
 
 /** Local access and the two ways to reach this Android device across networks. */

@@ -43,16 +43,19 @@ class EngineBridge(private val context: Context) {
     private val stateListeners = CopyOnWriteArraySet<StateListener>()
     private val service = AtomicReference<IRemoteEngine?>()
 
+    /** 免密 fork: the engine runs as the shell user, or as root where the root manager refuses the uid switch. */
+    private fun isEngineUid(uid: Int): Boolean = uid == 2000 || uid == 0
+
     private val textInput = object : IRemoteTextInput.Stub() {
         override fun commit(displayId: Int, uid: Int, packageName: String, text: String): Int {
-            if (Binder.getCallingUid() != 2000) throw SecurityException("Caller is not the shell engine")
+            if (!isEngineUid(Binder.getCallingUid())) throw SecurityException("Caller is not the shell engine")
             return RemoteInputMethod.commit(displayId, uid, packageName, text)
         }
     }
 
     private val engineListener = object : IRemoteEngineListener.Stub() {
         override fun onFrame(frameAtMs: Long, jpeg: ByteArray?) {
-            if (Binder.getCallingUid() != 2000) return
+            if (!isEngineUid(Binder.getCallingUid())) return
             if (jpeg == null || jpeg.isEmpty() || jpeg.size > MAX_FRAME) return
             frameListeners.forEach { listener ->
                 runCatching { listener.onFrame(frameAtMs, jpeg) }
@@ -60,7 +63,7 @@ class EngineBridge(private val context: Context) {
         }
 
         override fun onH264(streamId: Int, ptsUs: Long, flags: Int, data: ByteArray?) {
-            if (Binder.getCallingUid() != 2000) return
+            if (!isEngineUid(Binder.getCallingUid())) return
             if (data == null || data.isEmpty() || data.size > MAX_FRAME) return
             h264Listeners.forEach { listener ->
                 runCatching { listener.onPacket(streamId, ptsUs, flags, data) }
@@ -68,7 +71,7 @@ class EngineBridge(private val context: Context) {
         }
 
         override fun onAudio(streamId: Int, ptsUs: Long, flags: Int, data: ByteArray?) {
-            if (Binder.getCallingUid() != 2000) return
+            if (!isEngineUid(Binder.getCallingUid())) return
             if (data == null || data.isEmpty() || data.size > MAX_AUDIO_PACKET) return
             audioListeners.forEach { listener ->
                 runCatching { listener.onPacket(streamId, ptsUs, flags, data) }
@@ -76,7 +79,7 @@ class EngineBridge(private val context: Context) {
         }
 
         override fun onState(json: String?) {
-            if (Binder.getCallingUid() != 2000) return
+            if (!isEngineUid(Binder.getCallingUid())) return
             if (json.isNullOrEmpty()) return
             stateListeners.forEach { listener ->
                 runCatching { listener.onState(json) }
@@ -103,7 +106,7 @@ class EngineBridge(private val context: Context) {
                     val binder = extras.getBinder("binder")?.takeIf { it.isBinderAlive } ?: return@execute
                     if (service.get()?.asBinder() == binder) return@execute
                     val remote = IRemoteEngine.Stub.asInterface(binder)
-                    if (remote.protocolVersion != PROTOCOL_VERSION || remote.uid != 2000) return@execute
+                    if (remote.protocolVersion != PROTOCOL_VERSION || !isEngineUid(remote.uid)) return@execute
                     remote.attach(owner, engineListener, textInput)
                     binder.linkToDeath({ service.compareAndSet(remote, null) }, 0)
                     service.set(remote)

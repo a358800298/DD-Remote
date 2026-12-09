@@ -29,7 +29,8 @@ final class ShellContext extends ContextWrapper {
 
     static Context create() {
         int uid = Process.myUid();
-        if (uid != SHELL_UID) {
+        // 免密 fork: root is accepted too, and both identities attribute every call to the shell user below.
+        if (uid != SHELL_UID && uid != 0) {
             throw new IllegalStateException("unsupported engine uid=" + uid);
         }
         Context system = null;

@@ -26,7 +26,7 @@ import java.util.concurrent.atomic.AtomicReference
 class RootShell(context: Context) {
     enum class State { UNCHECKED, CHECKING, UNAVAILABLE, SHELL_FAILED, READY }
 
-    private enum class Route { LAUNCHER, STAGED, NUMERIC }
+    private enum class Route { LAUNCHER, STAGED, NUMERIC, ROOT }
 
     private data class Exec(val ready: Boolean, val lines: List<String>, val outcome: State, val code: Int)
 
@@ -57,11 +57,13 @@ class RootShell(context: Context) {
             if (stageLauncher() != null && attempt(Route.STAGED, ":", record = true)) return
         }
         if (attempt(Route.NUMERIC, ":", record = true)) return
+        // Last resort: let the engine itself run as root, for root managers that cannot switch the uid at all.
+        if (attempt(Route.ROOT, ":", record = true)) return
         probe()
     }
 
     @Synchronized fun shell(command: String, timeoutMs: Long): Boolean {
-        val order = listOf(route, Route.LAUNCHER, Route.NUMERIC, Route.STAGED).distinct()
+        val order = listOf(route, Route.LAUNCHER, Route.NUMERIC, Route.STAGED, Route.ROOT).distinct()
         return order.any { attempt(it, command, timeoutMs, record = false) }
     }
 
@@ -80,6 +82,7 @@ class RootShell(context: Context) {
             Route.LAUNCHER -> execute(listOf("su", "-c", launcherScript(command, launcher.absolutePath)), timeoutMs)
             Route.STAGED -> execute(listOf("su", "-c", launcherScript(command, STAGED_PATH)), timeoutMs)
             Route.NUMERIC -> numericSu(command, timeoutMs)
+            Route.ROOT -> execute(listOf("su", "-c", rootScript(command)), timeoutMs)
         }
         if (record) publish(if (result.ready) State.READY else result.outcome, result.lines)
         if (result.ready && this.route != route) {
@@ -101,6 +104,11 @@ class RootShell(context: Context) {
         val script = "[ \"\$(/system/bin/id -u)\" = \"2000\" ] && printf '%s\\n' $SHELL_READY\n$command"
         return execute(listOf("su", NUMERIC_UID, "-c", script), timeoutMs)
     }
+
+    /** Runs the command as root itself; used when no route can reach the shell identity. */
+    private fun rootScript(command: String): String =
+        "[ \"\$(/system/bin/id -u)\" = \"0\" ] || exit 1\n" +
+            "printf '%s\\n' $SHELL_READY\n$command"
 
     /** Collects what the root shell says about itself when no route reached the shell identity. */
     private fun probe() {
@@ -134,7 +142,7 @@ class RootShell(context: Context) {
                     val text = line.trim()
                     when (text) {
                         ROOT_GRANTED -> observed.compareAndSet(State.UNAVAILABLE, State.SHELL_FAILED)
-                        SHELL_READY -> observed.compareAndSet(State.SHELL_FAILED, State.READY)
+                        SHELL_READY -> observed.set(State.READY)
                         else -> if (text.isNotEmpty() && text.length <= MAX_DETAIL_CHARS) {
                             lines.add(text)
                             if (lines.size > MAX_DETAIL_LINES) lines.removeAt(0)

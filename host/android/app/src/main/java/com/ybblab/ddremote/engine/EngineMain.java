@@ -58,13 +58,17 @@ public final class EngineMain {
     private static volatile boolean appDebuggable;
 
     public static void main(String[] args) throws Exception {
-        if (Process.myUid() != 2000 || args.length != 1) {
+        // 免密 fork: this engine may also run as root, for phones whose root manager cannot switch the uid to
+        // shell. Both identities reach the same platform services; everything below still attributes calls to
+        // the shell user, which root is allowed to do.
+        final int engineUid = Process.myUid();
+        if ((engineUid != 2000 && engineUid != 0) || args.length != 1) {
             throw new SecurityException("shell identity required");
         }
         int appUid = Integer.parseInt(args[0]);
         DIRECTORY.mkdirs();
         android.system.StructStat dirStat = android.system.Os.lstat(DIRECTORY.getAbsolutePath());
-        if (!android.system.OsConstants.S_ISDIR(dirStat.st_mode) || dirStat.st_uid != 2000) {
+        if (!android.system.OsConstants.S_ISDIR(dirStat.st_mode) || (dirStat.st_uid != 2000 && dirStat.st_uid != 0)) {
             throw new SecurityException("invalid engine directory");
         }
         android.system.Os.chmod(DIRECTORY.getAbsolutePath(), 0700);
