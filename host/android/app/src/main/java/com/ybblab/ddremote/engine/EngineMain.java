@@ -188,7 +188,7 @@ public final class EngineMain {
             try {
                 Bundle extras = new Bundle();
                 extras.putBinder("binder", binder);
-                extras.putInt("uid", 2000);
+                extras.putInt("uid", Process.myUid());
                 extras.putInt("protocol", PROTOCOL_VERSION);
                 extras.putString("source", source);
                 extras.putLong("updated", updated);

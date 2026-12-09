@@ -44,6 +44,9 @@ class RootShell(context: Context) {
     @Volatile private var route: Route =
         runCatching { Route.valueOf(prefs.getString(KEY_ROUTE, "") ?: "") }.getOrDefault(Route.LAUNCHER)
 
+    /** The `su` that answered last time, so the search happens once. */
+    @Volatile private var su: String = SU
+
     val ready: Boolean get() = state.value == State.READY
     /** A prior successful check allows an interrupted session to try to resume after an update. */
     val wasReady: Boolean get() = prefs.getBoolean(KEY_GRANTED, false)
@@ -65,6 +68,18 @@ class RootShell(context: Context) {
     @Synchronized fun shell(command: String, timeoutMs: Long): Boolean {
         val order = listOf(route, Route.LAUNCHER, Route.NUMERIC, Route.STAGED, Route.ROOT).distinct()
         return order.any { attempt(it, command, timeoutMs, record = false) }
+    }
+
+    /**
+     * Runs [command] through the root shell and returns everything it printed. Used by the diagnostics page on
+     * the phone, where the engine log and the root shell's own view of the system are the only evidence available.
+     */
+    @Synchronized
+    fun capture(command: String, timeoutMs: Long = CAPTURE_TIMEOUT_MS): String {
+        val direct = execute(listOf("su", "-c", command), timeoutMs)
+        if (direct.code == 0 || direct.lines.isNotEmpty()) return direct.lines.joinToString("\n").ifBlank { "(no output)" }
+        val viaLauncher = execute(listOf("su", "-c", launcherScript(command, launcher.absolutePath)), timeoutMs)
+        return viaLauncher.lines.joinToString("\n").ifBlank { "su exited ${direct.code} without output" }
     }
 
     /** Copies the launcher to a directory root can exec from; null when even that is not allowed. */
@@ -127,7 +142,7 @@ class RootShell(context: Context) {
 
     private fun execute(args: List<String>, timeoutMs: Long): Exec {
         val process = try {
-            ProcessBuilder(args).redirectErrorStream(true).start()
+            start(args)
         } catch (error: IOException) {
             Log.w(TAG, "Could not run ${args.firstOrNull()}", error)
             return Exec(false, listOf("su: ${error.message ?: "cannot start"}"), State.UNAVAILABLE, -1)
@@ -172,6 +187,25 @@ class RootShell(context: Context) {
         return Exec(exited && code == 0 && outcome == State.READY, lines.toList(), outcome, code)
     }
 
+    /**
+     * Starts the process. Root managers install `su` in different places, and an app process does not always have
+     * it on PATH, so every known location is tried before giving up.
+     */
+    private fun start(args: List<String>): Process {
+        if (args.firstOrNull() != SU) return ProcessBuilder(args).redirectErrorStream(true).start()
+        var failure: IOException? = null
+        for (binary in listOf(su) + SU_PATHS) {
+            try {
+                val process = ProcessBuilder(listOf(binary) + args.drop(1)).redirectErrorStream(true).start()
+                su = binary
+                return process
+            } catch (error: IOException) {
+                failure = error
+            }
+        }
+        throw failure ?: IOException("su not found")
+    }
+
     private fun publish(next: State, lines: List<String>) {
         if (next != State.READY) Log.w(TAG, "Root access check: $next ${lines.joinToString(" | ")}")
         _detail.value = if (next == State.READY) "" else lines.joinToString("\n")
@@ -188,10 +222,13 @@ class RootShell(context: Context) {
         const val ROOT_GRANTED = "__REMOTE_ROOT_GRANTED__"
         const val SHELL_READY = "__REMOTE_SHELL_READY__"
         const val STAGED_PATH = "/data/local/tmp/ddremote-shell"
+        const val SU = "su"
+        val SU_PATHS = listOf("/system/bin/su", "/system/xbin/su", "/sbin/su", "/debug_ramdisk/su", "/data/adb/ksu/bin/su")
         const val NUMERIC_UID = "2000"
         const val AUTH_TIMEOUT_MS = 30_000L
         const val STAGE_TIMEOUT_MS = 15_000L
         const val PROBE_TIMEOUT_MS = 15_000L
+        const val CAPTURE_TIMEOUT_MS = 10_000L
         const val MAX_DETAIL_LINES = 8
         const val MAX_DETAIL_CHARS = 200
     }

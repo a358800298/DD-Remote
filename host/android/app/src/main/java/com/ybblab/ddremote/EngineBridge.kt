@@ -99,7 +99,7 @@ class EngineBridge(private val context: Context) {
             offerExecutor.execute {
                 try {
                     val info = context.packageManager.getPackageInfo(context.packageName, 0)
-                    if (extras.getInt("uid", -1) != 2000 || extras.getInt("protocol", -1) != PROTOCOL_VERSION ||
+                    if (!isEngineUid(extras.getInt("uid", -1)) || extras.getInt("protocol", -1) != PROTOCOL_VERSION ||
                         extras.getString("source") != context.applicationInfo.sourceDir ||
                         extras.getLong("updated", -1) != info.lastUpdateTime
                     ) return@execute

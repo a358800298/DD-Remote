@@ -31,6 +31,7 @@ object EngineLaunch {
         return buildString {
             append("export CLASSPATH=${quote(ownApk)}; ")
             append("umask 077; mkdir -p $DIRECTORY && chmod 700 $DIRECTORY || exit 1; ")
+            append("export TMPDIR=$DIRECTORY/tmp HOME=$DIRECTORY; mkdir -p \"\$TMPDIR\"; ")
             append(": > $DIRECTORY/reoffer; ")
             append("[ \"\$(wc -c <$log 2>/dev/null || echo 0)\" -gt $LOG_ROTATE_BYTES ] && mv -f $log $log.1; ")
             append("(setsid sh -c ${quote(supervisor)} </dev/null >>$log 2>&1 &); ")

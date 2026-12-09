@@ -44,6 +44,7 @@ import com.ybblab.ddremote.ui.theme.Ink
 import com.ybblab.ddremote.ui.theme.StatusError
 import com.ybblab.ddremote.ui.theme.StatusWarning
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
@@ -75,6 +76,11 @@ fun SettingsScreen(
     )
     val lanOpen by app.lock.open.collectAsStateWithLifecycle()
     var confirmLanOpen by remember { mutableStateOf(false) }
+    // Diagnostics: the engine log and the root shell's own view, readable on the phone when no picture appears.
+    var showDiagnostics by remember { mutableStateOf(false) }
+    var diagnostics by remember { mutableStateOf("") }
+    var diagnosing by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     val connectionSummary = when {
         tailnet.status == TailnetState.Status.NEEDS_LOGIN -> stringResource(R.string.ui_tailnet_needs_login)
         methodsOn.isEmpty() -> stringResource(R.string.ui_setup_connection_off)
@@ -128,6 +134,19 @@ fun SettingsScreen(
                 SettingRow(RemoteIcons.Languages, stringResource(R.string.ui_language_title), value = languageLabel(currentLangTag), onClick = onOpenLanguage)
                 SettingDivider()
                 SettingRow(
+                    RemoteIcons.Help, stringResource(R.string.ui_diag_title),
+                    value = if (diagnosing) stringResource(R.string.ui_diag_running) else null,
+                    onClick = {
+                        showDiagnostics = true
+                        diagnosing = true
+                        scope.launch {
+                            diagnostics = runDiagnostics(app, access)
+                            diagnosing = false
+                        }
+                    },
+                )
+                SettingDivider()
+                SettingRow(
                     RemoteIcons.Info, stringResource(R.string.ui_about),
                     value = availableVersion?.let { stringResource(R.string.update_available, it) } ?: versionName(app),
                     valueDot = if (availableVersion != null) StatusError else null,
@@ -159,7 +178,66 @@ fun SettingsScreen(
             },
         )
     }
+
+    if (showDiagnostics) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { if (!diagnosing) showDiagnostics = false },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
+                    clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("dd-remote", diagnostics))
+                }) { Text(stringResource(R.string.ui_diag_copy)) }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { showDiagnostics = false }) {
+                    Text(stringResource(R.string.ui_done))
+                }
+            },
+            title = { Text(stringResource(R.string.ui_diag_title), style = MaterialTheme.typography.titleLarge) },
+            text = {
+                Box(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+                    Text(
+                        if (diagnosing) stringResource(R.string.ui_diag_running) else diagnostics,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                    )
+                }
+            },
+        )
+    }
 }
+
+/**
+ * What the phone can say about a missing picture: the way in, whether the engine lives, and the engine's own log.
+ * Reading the log needs root, because the engine keeps its directory private to the identity it runs as.
+ */
+private suspend fun runDiagnostics(app: RemoteApp, access: com.ybblab.ddremote.access.AccessController.UiState): String =
+    withContext(Dispatchers.IO) {
+        val directory = com.ybblab.ddremote.EngineLaunch.DIRECTORY
+        val script = buildString {
+            append("echo '## uid'; /system/bin/id -u 2>&1; ")
+            append("echo '## name'; /system/bin/id -un 2>&1; ")
+            append("echo '## pid'; /system/bin/pidof ${com.ybblab.ddremote.EngineLaunch.PROCESS_NAME} 2>&1; ")
+            append("echo '## dir'; /system/bin/ls -ln $directory 2>&1; ")
+            append("echo '## log'; /system/bin/tail -n 40 $directory/engine.log 2>&1; ")
+            append("echo '## logcat'; /system/bin/logcat -d -t 300 2>&1 | /system/bin/grep -i -E 'ddremote|remote_shell|engine|avc' | /system/bin/tail -n 60")
+        }
+        val shell = if (access.method == com.ybblab.ddremote.access.AccessMethod.ROOT) {
+            app.access.root.capture(script)
+        } else {
+            "access=${access.method}: only ROOT mode can read the engine directory"
+        }
+        buildString {
+            appendLine("access=${access.method} ready=${access.ready}")
+            appendLine("root=${access.root}")
+            appendLine("engine=${if (app.bridge.ready()) "running" else "not running"}")
+            app.access.root.detail.value.takeIf { it.isNotBlank() }?.let {
+                appendLine("--- root last output ---")
+                appendLine(it)
+            }
+            appendLine(shell)
+        }
+    }
 
 internal data class LanguageChoice(val tag: String, val nativeLabel: String?)
 
@@ -215,7 +293,7 @@ internal fun versionName(app: RemoteApp): String {
         app.packageManager.getPackageInfo(app.packageName, 0).versionName
     }.getOrNull().orEmpty()
     // 免密 fork: the suffix says which APK is on the phone, so an old install is obvious at a glance.
-    return if (com.ybblab.ddremote.Fork.NO_PASSWORD) "$installed fork5" else installed
+    return if (com.ybblab.ddremote.Fork.NO_PASSWORD) "$installed fork6" else installed
 }
 
 /** Local access and the two ways to reach this Android device across networks. */
